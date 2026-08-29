@@ -347,7 +347,7 @@ export const AnalyzePayment: React.FC = () => {
                   Risk Engine Unavailable
                 </h3>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Unable to connect to backend ML service (`{import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'}`). Please ensure the Python backend server is running.
+                  Unable to connect to backend ML service (`{api.getBaseUrl()}`). Please ensure the Python backend server is running.
                 </p>
               </div>
               <button

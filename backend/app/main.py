@@ -24,16 +24,19 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# CORS Configuration (Configurable via environment variables)
+# CORS Configuration (Configurable via environment variables & Vercel origin support)
 cors_origins_env = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000")
 if cors_origins_env.strip() == "*":
     origins = ["*"]
+    cors_regex = None
 else:
     origins = [origin.strip() for origin in cors_origins_env.split(",") if origin.strip()]
+    cors_regex = os.getenv("CORS_ORIGIN_REGEX", r"https://.*\.vercel\.app")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
+    allow_origin_regex=cors_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

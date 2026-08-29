@@ -8,16 +8,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy project files
+# Copy requirements from root build context
 COPY backend/requirements.txt /app/backend/requirements.txt
-COPY data /app/data
-COPY models /app/models
-COPY backend /app/backend
 
 # Install Python packages
 RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 
-# Run data generation and model training pipeline
+# Copy ML dataset generator, trained model artifacts, and backend code
+COPY data /app/data
+COPY models /app/models
+COPY backend /app/backend
+
+# Verify dataset and ML model pipeline accessibility during build
 RUN python /app/data/generate_dataset.py && python /app/models/train.py
 
 WORKDIR /app/backend

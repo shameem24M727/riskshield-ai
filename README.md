@@ -243,7 +243,7 @@ Open **`http://127.0.0.1:5173`** in your browser.
 3. Serve with `gunicorn -w 4 -k uvicorn.workers.UvicornWorker app.main:app`.
 
 ### Frontend (Vercel / Netlify / Cloudflare Pages)
-1. Set `VITE_API_BASE_URL` to your production FastAPI backend URL.
+1. Set `VITE_API_URL` environment variable in Vercel settings to your production FastAPI backend URL (e.g. `https://your-backend.onrender.com`).
 2. Run `npm run build`.
 3. Deploy the resulting `dist/` directory.
 

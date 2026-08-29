@@ -56,6 +56,7 @@ class RiskFactor(BaseModel):
 
 
 class RiskPredictResponse(BaseModel):
+    model_config = {"protected_namespaces": ()}
     transaction_id: str
     risk_score: float
     risk_level: str
@@ -68,6 +69,7 @@ class RiskPredictResponse(BaseModel):
 
 
 class AuditRecord(BaseModel):
+    model_config = {"protected_namespaces": ()}
     transaction_id: str
     amount: float
     risk_score: float
