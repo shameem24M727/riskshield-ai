@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: riskshield-ai-backend
+    env: python
+    region: oregon
+    buildCommand: "pip install -r requirements.txt && python ../data/generate_dataset.py && python ../models/train.py"
+    startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.10.12
+      - key: CORS_ORIGINS
+        value: "*"
