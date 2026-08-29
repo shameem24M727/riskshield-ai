@@ -16,14 +16,16 @@ CSV_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "data", "transact
 
 
 def get_connection() -> sqlite3.Connection:
-    """Get a SQLite connection with row factory."""
-    conn = sqlite3.connect(DB_PATH)
+    """Get a SQLite connection with row factory and safe timeout/WAL settings."""
+    conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
     return conn
 
 
 def init_db():
-    """Initialize database schema and seed data."""
+    """Initialize database schema and seed data if needed."""
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -84,8 +86,12 @@ def init_db():
 
 
 def _seed_from_csv(conn: sqlite3.Connection, cursor: sqlite3.Cursor):
-    """Seed transactions from CSV file using actual ML model predictions."""
-    from .risk_engine import load_model, is_loaded, predict
+    """Seed transactions from CSV file using actual ML model predictions.
+
+    Predictions are computed inline — audit records are NOT written during
+    seeding to avoid SQLite write contention on the already-open connection.
+    """
+    from .risk_engine import load_model, is_loaded, _prepare_features, _model
 
     csv_path = os.path.abspath(CSV_PATH)
     if not os.path.exists(csv_path):
@@ -95,10 +101,14 @@ def _seed_from_csv(conn: sqlite3.Connection, cursor: sqlite3.Cursor):
     if not is_loaded():
         load_model()
 
+    # Re-import after potential load
+    from .risk_engine import _model as model_ref
+
     with open(csv_path, "r") as f:
         reader = csv.DictReader(f)
         rows = list(reader)
 
+    batch = []
     for row in rows:
         features = {
             "amount": float(row["amount"]),
@@ -117,26 +127,26 @@ def _seed_from_csv(conn: sqlite3.Connection, cursor: sqlite3.Cursor):
         }
 
         try:
-            pred = predict(features)
-            risk_score = pred["risk_score"]
-            risk_level = pred["risk_level"]
-            decision = pred["decision"]
-        except Exception as e:
-            # Fallback if prediction error occurs
+            feature_vec = _prepare_features(features)
+            prob = float(model_ref.predict_proba([feature_vec])[0][1])
+            risk_score = round(prob * 100, 1)
+
+            if risk_score >= 70:
+                risk_level = "HIGH"
+                decision = "BLOCK"
+            elif risk_score >= 40:
+                risk_level = "MEDIUM"
+                decision = "REVIEW"
+            else:
+                risk_level = "LOW"
+                decision = "APPROVE"
+        except Exception:
             fraud = int(row["fraud_label"])
             risk_score = 85.0 if fraud else 15.0
             risk_level = "HIGH" if fraud else "LOW"
             decision = "BLOCK" if fraud else "APPROVE"
 
-        cursor.execute("""
-            INSERT OR IGNORE INTO transactions (
-                transaction_id, user_id, device_id, merchant_id, location,
-                amount, user_avg_amount, txn_last_10min, txn_last_24h,
-                failed_attempts, account_age_days, device_changed, location_changed,
-                distance_from_usual_km, previous_fraud_count, merchant_category,
-                payment_method, hour_of_day, fraud_label, risk_score, risk_level, decision
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
+        batch.append((
             row["transaction_id"], row["user_id"], row["device_id"],
             row["merchant_id"], row["location"],
             float(row["amount"]), float(row["user_avg_amount"]),
@@ -148,6 +158,16 @@ def _seed_from_csv(conn: sqlite3.Connection, cursor: sqlite3.Cursor):
             int(row["hour_of_day"]), int(row["fraud_label"]),
             round(risk_score, 1), risk_level, decision
         ))
+
+    cursor.executemany("""
+        INSERT OR IGNORE INTO transactions (
+            transaction_id, user_id, device_id, merchant_id, location,
+            amount, user_avg_amount, txn_last_10min, txn_last_24h,
+            failed_attempts, account_age_days, device_changed, location_changed,
+            distance_from_usual_km, previous_fraud_count, merchant_category,
+            payment_method, hour_of_day, fraud_label, risk_score, risk_level, decision
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, batch)
 
     conn.commit()
     print(f"Seeded {len(rows)} transactions.")
@@ -377,29 +397,36 @@ def get_risk_summary() -> dict:
 
 
 def save_audit_record(record: dict):
-    """Save a prediction result into the audit history table."""
-    conn = get_connection()
-    cursor = conn.cursor()
+    """Save a prediction result into the audit history table.
 
-    cursor.execute("""
-        INSERT INTO prediction_audit (
-            transaction_id, amount, risk_score, risk_level, decision,
-            fraud_probability, model_version, timestamp, ai_explanation
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        record["transaction_id"],
-        float(record.get("amount", 0.0)),
-        float(record["risk_score"]),
-        record["risk_level"],
-        record["decision"],
-        float(record["fraud_probability"]),
-        record.get("model_version", "1.0.0"),
-        record["timestamp"],
-        record["ai_explanation"]
-    ))
+    Uses its own connection with WAL mode and timeout to avoid locking
+    conflicts. Failures are logged but never propagated to callers.
+    """
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
 
-    conn.commit()
-    conn.close()
+        cursor.execute("""
+            INSERT INTO prediction_audit (
+                transaction_id, amount, risk_score, risk_level, decision,
+                fraud_probability, model_version, timestamp, ai_explanation
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            record["transaction_id"],
+            float(record.get("amount", 0.0)),
+            float(record["risk_score"]),
+            record["risk_level"],
+            record["decision"],
+            float(record["fraud_probability"]),
+            record.get("model_version", "1.0.0"),
+            record["timestamp"],
+            record["ai_explanation"]
+        ))
+
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"Warning: Audit record write failed (non-fatal): {e}")
 
 
 def get_prediction_history(limit: int = 20) -> list[dict]:
@@ -418,4 +445,3 @@ def get_prediction_history(limit: int = 20) -> list[dict]:
     rows = [dict(row) for row in cursor.fetchall()]
     conn.close()
     return rows
-

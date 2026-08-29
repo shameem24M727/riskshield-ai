@@ -51,39 +51,26 @@ app.include_router(model.router)
 
 @app.on_event("startup")
 def startup():
-    """Initialize dataset, train model if needed, initialize database and load ML model."""
+    """Load ML model and initialize database quickly and safely."""
     print("Starting RiskShield AI...")
 
-    # Auto-generate dataset if missing
-    data_csv = os.path.join(ROOT_DIR, "data", "transactions.csv")
-    if not os.path.exists(data_csv):
-        print("Dataset not found. Auto-generating synthetic transaction dataset...")
-        try:
-            from data.generate_dataset import main as gen_main
-            gen_main()
-        except Exception as e:
-            print(f"Warning: Dataset auto-generation failed: {e}")
-
-    # Auto-train model if missing
-    model_file = os.path.join(ROOT_DIR, "models", "gradient_boosting_model.joblib")
-    if not os.path.exists(model_file):
-        print("Trained model not found. Auto-running ML training pipeline...")
-        try:
-            from models.train import main as train_main
-            train_main()
-        except Exception as e:
-            print(f"Warning: Model auto-training failed: {e}")
-
+    # Load ML model artifacts
     load_model()
-    init_db()
+
+    # Initialize SQLite database (WAL mode, schema, fast batch seed if needed)
+    try:
+        init_db()
+    except Exception as e:
+        print(f"Warning: Database initialization error (non-fatal): {e}")
+
     print("RiskShield AI startup complete.")
 
 
 @app.get("/health")
 def health_check():
-    """Health check endpoint."""
+    """Lightweight health check endpoint for Render / load balancers."""
     return {
-        "status": "operational",
+        "status": "ok",
         "model_loaded": is_loaded(),
         "database_ready": True,
         "version": "1.0.0",
